@@ -1,111 +1,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
-#include <stdint.h>
 #include <time.h>
 #include <string.h>
-#include <ctype.h>
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
+#include "utfConversion.h"
 
 #define WORDS_FILE_NAME "../assets/5-letter-lithuanian-words-list.txt"
 #define WORD_LENGTH 5
 #define WORD_SIZE (WORD_LENGTH + 1)
 #define ATTEMPT_COUNT 6
 #define RAW_BUF_SIZE 32
-
-// --- Helper functions for UTF-8 and Lithuanian alphabet ---
-
-// Converts Latin and Lithuanian Unicode characters to lowercase
-uint32_t toLowerLithuanian(uint32_t cp) {
-    if (cp >= 'A' && cp <= 'Z') {
-        return cp + ('a' - 'A');
-    }
-    // In Unicode, uppercase Lithuanian letters are immediately followed by lowercase ones (offset +1)
-    switch (cp) {
-        case 0x0104: // Ą -> ą
-        case 0x010C: // Č -> č
-        case 0x0118: // Ę -> ę
-        case 0x0116: // Ė -> ė
-        case 0x012E: // Į -> į
-        case 0x0160: // Š -> š
-        case 0x0172: // Ų -> ų
-        case 0x016A: // Ū -> ū
-        case 0x017D: // Ž -> ž
-            return cp + 1;
-        default:
-            return cp;
-    }
-}
-
-// Extracts a single UTF-8 character from the string and advances the pointer
-uint32_t nextUtf8Char(const char **str) {
-    const unsigned char *s = (const unsigned char *)(*str);
-    if (*s == 0)
-        return 0;
-
-    if ((*s & 0x80) == 0) { // 1 byte (ASCII)
-        (*str) += 1;
-        return s[0];
-    } else if ((*s & 0xE0) == 0xC0) { // 2 bytes (Lithuanian letters, etc.)
-        if ((s[1] & 0xC0) != 0x80) {
-            (*str) += 1;
-            return 0;
-        }
-        (*str) += 2;
-        return ((s[0] & 0x1F) << 6) | (s[1] & 0x3F);
-    } else if ((*s & 0xF0) == 0xE0) { // 3 bytes
-        if ((s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80) {
-            (*str) += 1;
-            return 0;
-        }
-        (*str) += 3;
-        return ((s[0] & 0x0F) << 12) | ((s[1] & 0x3F) << 6) | (s[2] & 0x3F);
-    } else if ((*s & 0xF8) == 0xF0) { // 4 bytes
-        (*str) += 4;
-        return ((s[0] & 0x07) << 18) | ((s[1] & 0x3F) << 12) | ((s[2] & 0x3F) << 6) | (s[3] & 0x3F);
-    }
-
-    (*str) += 1;
-    return 0;
-}
-
-// Converts a UTF-8 string into an array of 5 lowercase Unicode code points.
-// Returns true if the word has exactly WORD_LENGTH characters.
-bool utf8ToWord(const char *utf8Str, uint32_t outWord[WORD_LENGTH]) {
-    const char *ptr = utf8Str;
-    int count = 0;
-
-    while (*ptr != '\0') {
-        uint32_t cp = nextUtf8Char(&ptr);
-        if (cp == 0)
-            return false; // Encoding error
-        if (count < WORD_LENGTH) {
-            outWord[count] = toLowerLithuanian(cp);
-        }
-        ++count;
-    }
-    return count == WORD_LENGTH;
-}
-
-// Prints a word from uint32_t code points back as UTF-8
-void printUtf8Word(const uint32_t word[WORD_LENGTH]) {
-    for (int i = 0; i < WORD_LENGTH; ++i) {
-        uint32_t cp = word[i];
-        if (cp <= 0x7F) {
-            putchar(cp);
-        } else if (cp <= 0x7FF) {
-            putchar(0xC0 | (cp >> 6));
-            putchar(0x80 | (cp & 0x3F));
-        } else if (cp <= 0xFFFF) {
-            putchar(0xE0 | (cp >> 12));
-            putchar(0x80 | ((cp >> 6) & 0x3F));
-            putchar(0x80 | (cp & 0x3F));
-        }
-    }
-}
 
 // --- Core game functions ---
 
@@ -131,7 +36,7 @@ int getWordCount(FILE *filePtr) {
 
     int count = 0;
     char buf[RAW_BUF_SIZE];
-    uint32_t tempWord[WORD_LENGTH];
+    utf8char tempWord[WORD_LENGTH];
 
     fseek(filePtr, 0, SEEK_SET);
     while (fscanf(filePtr, "%31s", buf) == 1) {
@@ -142,7 +47,7 @@ int getWordCount(FILE *filePtr) {
             wordPtr += 3;
         }
 
-        if (utf8ToWord(wordPtr, tempWord)) {
+        if (utf8ToArray(wordPtr, tempWord, WORD_LENGTH) == WORD_LENGTH) {
             ++count;
         }
     }
@@ -150,12 +55,12 @@ int getWordCount(FILE *filePtr) {
     return count;
 }
 
-uint32_t (*getWordListData(FILE *filePtr, int *outCount))[WORD_LENGTH] {
+utf8char (*getWordListData(FILE *filePtr, int *outCount))[WORD_LENGTH] {
     *outCount = getWordCount(filePtr);
     if (*outCount == 0)
         return NULL;
 
-    uint32_t (*list)[WORD_LENGTH] = calloc(*outCount, sizeof(*list));
+    utf8char (*list)[WORD_LENGTH] = calloc(*outCount, sizeof(*list));
     if (list == NULL)
         return NULL;
 
@@ -170,7 +75,7 @@ uint32_t (*getWordListData(FILE *filePtr, int *outCount))[WORD_LENGTH] {
             wordPtr += 3;
         }
 
-        if (utf8ToWord(wordPtr, list[count])) {
+        if (utf8ToArray(wordPtr, list[count], WORD_LENGTH) == WORD_LENGTH) {
             ++count;
         }
     }
@@ -178,7 +83,7 @@ uint32_t (*getWordListData(FILE *filePtr, int *outCount))[WORD_LENGTH] {
     return list;
 }
 
-void compareWords(char *outputComp, const uint32_t *inputWord, const uint32_t *correctWord) {
+void compareWords(char *outputComp, const utf8char *inputWord, const utf8char *correctWord) {
     char inputComp[WORD_SIZE];
     memcpy(inputComp, ".....", WORD_SIZE);
     memcpy(outputComp, ".....", WORD_SIZE);
@@ -206,9 +111,9 @@ void compareWords(char *outputComp, const uint32_t *inputWord, const uint32_t *c
     }
 }
 
-bool isWord(const uint32_t *word, const uint32_t (*wordList)[WORD_LENGTH], const int wordCount) {
+bool isWord(const utf8char *word, const utf8char (*wordList)[WORD_LENGTH], const int wordCount) {
     for (int i = 0; i < wordCount; ++i) {
-        if (memcmp(word, wordList[i], WORD_LENGTH * sizeof(uint32_t)) == 0) {
+        if (memcmp(word, wordList[i], WORD_LENGTH * sizeof(utf8char)) == 0) {
             return true;
         }
     }
@@ -216,11 +121,7 @@ bool isWord(const uint32_t *word, const uint32_t (*wordList)[WORD_LENGTH], const
 }
 
 int main(void) {
-#ifdef _WIN32
-    // Configure Windows console for proper UTF-8 input and output
-    SetConsoleOutputCP(CP_UTF8);
-    SetConsoleCP(CP_UTF8);
-#endif
+    initUtf8Console();
 
     // Data extraction, Initialization
     FILE *dataBasePtr = fopen(WORDS_FILE_NAME, "rb");
@@ -233,7 +134,7 @@ int main(void) {
     printf("File size: %ld bytes\n", dataBaseSize);
 
     int wordCount = 0;
-    uint32_t (*wordList)[WORD_LENGTH] = getWordListData(dataBasePtr, &wordCount);
+    utf8char (*wordList)[WORD_LENGTH] = getWordListData(dataBasePtr, &wordCount);
     fclose(dataBasePtr);
 
     if (wordList == NULL || wordCount == 0) {
@@ -244,8 +145,8 @@ int main(void) {
     // GameLoop
     srand(time(NULL));
 
-    uint32_t *correctWord = wordList[rand() % wordCount];
-    uint32_t inputWord[WORD_LENGTH];
+    utf8char *correctWord = wordList[rand() % wordCount];
+    utf8char inputWord[WORD_LENGTH];
     char rawInput[RAW_BUF_SIZE];
     char comparisonWord[WORD_SIZE];
 
@@ -265,7 +166,7 @@ int main(void) {
         while ((c = getchar()) != '\n' && c != EOF)
             ;
 
-        if (!utf8ToWord(rawInput, inputWord) || !isWord(inputWord, wordList, wordCount)) {
+        if (utf8ToArray(rawInput, inputWord, WORD_LENGTH) != WORD_LENGTH || !isWord(inputWord, wordList, wordCount)) {
             printf("There's no such word!\n");
             --i;
             continue;
@@ -274,7 +175,7 @@ int main(void) {
         compareWords(comparisonWord, inputWord, correctWord);
         printf("%s\n", comparisonWord);
 
-        if (memcmp(inputWord, correctWord, WORD_LENGTH * sizeof(uint32_t)) == 0) {
+        if (memcmp(inputWord, correctWord, WORD_LENGTH * sizeof(utf8char)) == 0) {
             result = 1;
         }
     }
@@ -287,7 +188,7 @@ int main(void) {
     } else {
         printf("You lose!\n");
         printf("The word was: \"");
-        printUtf8Word(correctWord);
+        printUtf8Array(correctWord, WORD_LENGTH);
         printf("\"\n");
     }
 
